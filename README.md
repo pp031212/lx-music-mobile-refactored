@@ -10,6 +10,8 @@
 
 从本仓库的发布页选择对应设备的 APK。 [本改版的 GitHub Releases](https://github.com/pp031212/lx-music-mobile-refactored/releases)
 
+> **安装提示：当前版本与原版无法共存。** 两者使用相同的 Android 包名 `cn.toside.music.mobile`。签名一致且符合安卓升级条件时，安装会覆盖设备上的原版。签名不一致时，安卓会拒绝覆盖安装，需要先卸载原版。卸载前请备份歌单和设置，以免丢失应用数据。
+
 | 设备 | APK 文件名后缀 |
 | --- | --- |
 | ARM64 安卓手机 | `arm64-v8a.apk` |
