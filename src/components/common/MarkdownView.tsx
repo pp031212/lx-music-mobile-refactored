@@ -5,14 +5,37 @@ import { useTheme } from '@/store/theme/hook'
 import { BorderWidths } from '@/theme'
 import { createStyle, openUrl } from '@/utils/tools'
 
+type Align = 'left' | 'center' | 'right'
+
 type Block =
   | { type: 'heading', level: number, text: string }
   | { type: 'bullet', indent: number, text: string }
   | { type: 'ordered', indent: number, index: string, text: string }
   | { type: 'quote', text: string }
   | { type: 'code', text: string }
+  | { type: 'table', headers: string[], aligns: Align[], rows: string[][] }
   | { type: 'hr' }
   | { type: 'paragraph', text: string }
+
+const TABLE_SEP_REGEX = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
+
+const splitTableRow = (line: string): string[] => {
+  let trimmed = line.trim()
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1)
+  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1)
+  return trimmed.split('|').map(cell => cell.trim())
+}
+
+const isTableStart = (lines: string[], idx: number): boolean => {
+  if (idx + 1 >= lines.length) return false
+  const headerLine = lines[idx].trim()
+  const sepLine = lines[idx + 1].trim()
+  if (!headerLine.includes('|') || !sepLine.includes('|') && !sepLine.includes('-')) return false
+  if (!TABLE_SEP_REGEX.test(sepLine)) return false
+  const headerCells = splitTableRow(headerLine)
+  const sepCells = splitTableRow(sepLine)
+  return headerCells.length > 0 && headerCells.length === sepCells.length
+}
 
 const parseBlocks = (markdown: string): Block[] => {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n')
@@ -38,6 +61,31 @@ const parseBlocks = (markdown: string): Block[] => {
       }
       if (i < lines.length) i++
       blocks.push({ type: 'code', text: codeLines.join('\n') })
+      continue
+    }
+
+    // GFM Table
+    if (isTableStart(lines, i)) {
+      const headers = splitTableRow(lines[i])
+      const sepCells = splitTableRow(lines[i + 1])
+      const aligns: Align[] = sepCells.map(cell => {
+        const left = cell.startsWith(':')
+        const right = cell.endsWith(':')
+        if (left && right) return 'center'
+        if (right) return 'right'
+        return 'left'
+      })
+      i += 2
+      const rows: string[][] = []
+      while (i < lines.length) {
+        const rowLine = lines[i].trim()
+        if (!rowLine || !rowLine.includes('|')) break
+        const cells = splitTableRow(rowLine)
+        while (cells.length < headers.length) cells.push('')
+        rows.push(cells.slice(0, headers.length))
+        i++
+      }
+      blocks.push({ type: 'table', headers, aligns, rows })
       continue
     }
 
@@ -102,6 +150,7 @@ const parseBlocks = (markdown: string): Block[] => {
         !nextTrim ||
         nextTrim.startsWith('```') ||
         nextTrim.startsWith('>') ||
+        isTableStart(lines, i) ||
         /^#{1,6}\s+/.test(nextTrim) ||
         /^([-*_])\1{2,}$/.test(nextTrim) ||
         /^\s*[-*+]\s+/.test(nextRaw) ||
@@ -122,7 +171,8 @@ export default memo(({ content, fontSize = 13 }: { content: string, fontSize?: n
   const theme = useTheme()
   const blocks = useMemo(() => parseBlocks(content || ''), [content])
 
-  const renderInline = (text: string, baseColor: string, keyPrefix: string): ReactNode[] => {
+  const renderInline = (text: string, baseColor: string, keyPrefix: string, sizeOverride?: number): ReactNode[] => {
+    const fz = sizeOverride ?? fontSize
     const nodes: ReactNode[] = []
     let lastIndex = 0
     let match: RegExpExecArray | null
@@ -140,7 +190,7 @@ export default memo(({ content, fontSize = 13 }: { content: string, fontSize?: n
         nodes.push(
           <Text
             key={key}
-            size={Math.max(11, fontSize - 1)}
+            size={Math.max(11, fz - 1)}
             color={theme['c-primary-font-active']}
             style={{
               ...styles.inlineCode,
@@ -152,13 +202,13 @@ export default memo(({ content, fontSize = 13 }: { content: string, fontSize?: n
         )
       } else if ((token.startsWith('**') && token.endsWith('**')) || (token.startsWith('__') && token.endsWith('__'))) {
         nodes.push(
-          <Text key={key} size={fontSize} color={baseColor} style={styles.bold}>
+          <Text key={key} size={fz} color={baseColor} style={styles.bold}>
             {token.slice(2, -2)}
           </Text>,
         )
       } else if (token.startsWith('~~') && token.endsWith('~~')) {
         nodes.push(
-          <Text key={key} size={fontSize} color={theme['c-font-label']} style={styles.strike}>
+          <Text key={key} size={fz} color={theme['c-font-label']} style={styles.strike}>
             {token.slice(2, -2)}
           </Text>,
         )
@@ -169,7 +219,7 @@ export default memo(({ content, fontSize = 13 }: { content: string, fontSize?: n
           nodes.push(
             <Text
               key={key}
-              size={fontSize}
+              size={fz}
               color={theme['c-primary-font-active']}
               style={styles.link}
               onPress={() => { void openUrl(url) }}
@@ -184,7 +234,7 @@ export default memo(({ content, fontSize = 13 }: { content: string, fontSize?: n
         nodes.push(
           <Text
             key={key}
-            size={fontSize}
+            size={fz}
             color={theme['c-primary-font-active']}
             style={styles.link}
             onPress={() => { void openUrl(token) }}
@@ -194,7 +244,7 @@ export default memo(({ content, fontSize = 13 }: { content: string, fontSize?: n
         )
       } else if (token.startsWith('*') && token.endsWith('*')) {
         nodes.push(
-          <Text key={key} size={fontSize} color={baseColor} style={styles.italic}>
+          <Text key={key} size={fz} color={baseColor} style={styles.italic}>
             {token.slice(1, -1)}
           </Text>,
         )
@@ -221,7 +271,7 @@ export default memo(({ content, fontSize = 13 }: { content: string, fontSize?: n
               <View key={index} style={[styles.headingWrap, index === 0 && styles.firstHeading]}>
                 <View style={{ ...styles.headingBar, backgroundColor: theme['c-primary'] }} />
                 <Text selectable size={size} color={theme['c-font']} style={styles.headingText}>
-                  {renderInline(block.text, theme['c-font'], `h_${index}`)}
+                  {renderInline(block.text, theme['c-font'], `h_${index}`, size)}
                 </Text>
               </View>
             )
@@ -246,6 +296,73 @@ export default memo(({ content, fontSize = 13 }: { content: string, fontSize?: n
                 </Text>
               </View>
             )
+          case 'table': {
+            const colCount = block.headers.length
+            const cellFontSize = Math.max(11, fontSize - 1)
+            const getColFlex = (colIdx: number) => (colCount === 2 ? (colIdx === 0 ? 1 : 1.7) : 1)
+            return (
+              <View
+                key={index}
+                style={{
+                  ...styles.table,
+                  backgroundColor: theme['c-content-background'],
+                  borderColor: theme['c-border-background'],
+                }}
+              >
+                <View style={{ ...styles.tableRow, backgroundColor: theme['c-primary-alpha-900'] }}>
+                  {block.headers.map((header, colIdx) => (
+                    <View
+                      key={colIdx}
+                      style={[
+                        styles.tableCell,
+                        { flex: getColFlex(colIdx) },
+                        colIdx < colCount - 1 && { borderRightWidth: BorderWidths.normal, borderRightColor: theme['c-border-background'] },
+                      ]}
+                    >
+                      <Text
+                        selectable
+                        size={cellFontSize}
+                        color={theme['c-primary-font-active']}
+                        style={[styles.tableHeaderText, { textAlign: block.aligns[colIdx] }]}
+                      >
+                        {renderInline(header, theme['c-primary-font-active'], `th_${index}_${colIdx}`, cellFontSize)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+                {block.rows.map((row, rowIdx) => (
+                  <View
+                    key={rowIdx}
+                    style={{
+                      ...styles.tableRow,
+                      borderTopWidth: BorderWidths.normal,
+                      borderTopColor: theme['c-border-background'],
+                    }}
+                  >
+                    {row.map((cell, colIdx) => (
+                      <View
+                        key={colIdx}
+                        style={[
+                          styles.tableCell,
+                          { flex: getColFlex(colIdx) },
+                          colIdx < colCount - 1 && { borderRightWidth: BorderWidths.normal, borderRightColor: theme['c-border-background'] },
+                        ]}
+                      >
+                        <Text
+                          selectable
+                          size={cellFontSize}
+                          color={theme['c-font']}
+                          style={[styles.tableCellText, { textAlign: block.aligns[colIdx] }]}
+                        >
+                          {renderInline(cell, theme['c-font'], `td_${index}_${rowIdx}_${colIdx}`, cellFontSize)}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ))}
+              </View>
+            )
+          }
           case 'quote':
             return (
               <View
@@ -357,6 +474,28 @@ const styles = createStyle({
   inlineCode: {
     fontFamily: 'monospace',
     borderRadius: 4,
+  },
+  table: {
+    borderRadius: 10,
+    borderWidth: BorderWidths.normal,
+    overflow: 'hidden',
+    marginVertical: 4,
+  },
+  tableRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  tableCell: {
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    justifyContent: 'center',
+  },
+  tableHeaderText: {
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  tableCellText: {
+    lineHeight: 18,
   },
   quoteBox: {
     borderLeftWidth: 3,
