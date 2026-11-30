@@ -1,120 +1,87 @@
 import { httpGet } from '@/utils/request'
-import { author, name } from '../../package.json'
-import { downloadFile, stopDownload, temporaryDirectoryPath } from '@/utils/fs'
+import { compareVer } from '@/utils'
+import { name } from '../../package.json'
+import { downloadFile, temporaryDirectoryPath } from '@/utils/fs'
 import { getSupportedAbis, installApk } from '@/utils/nativeModules/utils'
 import { APP_PROVIDER_NAME } from '@/config/constant'
+import { PROJECT_REPOSITORY_URL } from '@/config/repository'
 
-const abis = [
-  'arm64-v8a',
-  'armeabi-v7a',
-  'x86_64',
-  'x86',
-  'universal',
-]
+const releasesUrl = PROJECT_REPOSITORY_URL.replace('https://github.com/', 'https://api.github.com/repos/') + '/releases?per_page=20'
+const stableTag = /^v?(\d+\.\d+\.\d+)$/
 
-const address = [
-  [`https://raw.githubusercontent.com/${author.name}/${name}/master/publish/version.json`, 'direct'],
-  ['https://registry.npmjs.org/lx-music-mobile-version-info/latest', 'npm'],
-  [`https://cdn.jsdelivr.net/gh/${author.name}/${name}/publish/version.json`, 'direct'],
-  [`https://fastly.jsdelivr.net/gh/${author.name}/${name}/publish/version.json`, 'direct'],
-  [`https://gcore.jsdelivr.net/gh/${author.name}/${name}/publish/version.json`, 'direct'],
-  ['https://registry.npmmirror.com/lx-music-mobile-version-info/latest', 'npm'],
-  ['https://gitee.com/lyswhut/lx-music-mobile-versions/raw/master/version.json', 'direct'],
-  ['http://cdn.stsky.cn/lx-music/mobile/version.json', 'direct'],
-]
+const requestReleases = async(attempt = 1) => new Promise((resolve, reject) => {
+  httpGet(releasesUrl, { timeout: 10000 }, (err, response, body) => {
+    if (!err && response.statusCode === 200 && Array.isArray(body)) {
+      resolve(body)
+      return
+    }
+    if (attempt < 3 && (err || response.statusCode >= 500)) {
+      requestReleases(attempt + 1).then(resolve, reject)
+      return
+    }
+    reject(err || new Error('GitHub Releases returned ' + response.statusCode))
+  })
+})
 
-
-const request = async(url, retryNum = 0) => {
-  return new Promise((resolve, reject) => {
-    httpGet(url, {
-      timeout: 10000,
-    }, (err, resp, body) => {
-      if (err || resp.statusCode != 200) {
-        ++retryNum >= 3
-          ? reject(err || new Error(resp.statusMessage || resp.statusCode))
-          : request(url, retryNum).then(resolve).catch(reject)
-      } else resolve(body)
+export const getVersionInfo = async() => {
+  const releases = await requestReleases()
+  const published = []
+  for (const release of releases) {
+    const match = stableTag.exec(release.tag_name)
+    if (release.draft || release.prerelease || !match) continue
+    published.push({
+      version: match[1],
+      desc: typeof release.body === 'string' ? release.body : '',
+      tag: release.tag_name,
+      assets: Array.isArray(release.assets) ? release.assets : [],
     })
-  })
-}
+  }
+  published.sort((a, b) => compareVer(b.version, a.version))
+  const [latest, ...previous] = published
+  if (!latest) throw new Error('No published stable release')
 
-const getDirectInfo = async(url) => {
-  return request(url).then(info => {
-    if (info.version == null) throw new Error('failed')
-    return info
-  })
-}
-
-const getNpmPkgInfo = async(url) => {
-  return request(url).then(json => {
-    if (!json.versionInfo) throw new Error('failed')
-    const info = JSON.parse(json.versionInfo)
-    if (info.version == null) throw new Error('failed')
-    return info
-  })
-}
-
-export const getVersionInfo = async(index = 0) => {
-  const [url, source] = address[index]
-  let promise
-  switch (source) {
-    case 'direct':
-      promise = getDirectInfo(url)
-      break
-    case 'npm':
-      promise = getNpmPkgInfo(url)
-      break
+  const reportedAbis = typeof getSupportedAbis === 'function' ? await getSupportedAbis() : []
+  const supportedAbis = [...reportedAbis, 'universal']
+  const assetPrefix = `${name}-v${latest.version}-`
+  const assets = latest.assets.filter(asset => asset.state === 'uploaded' && typeof asset.name === 'string' && asset.name.startsWith(assetPrefix))
+  let apkUrl = null
+  for (const abi of supportedAbis) {
+    const asset = assets.find(asset => asset.name.endsWith(`-${abi}.apk`))
+    if (!asset) continue
+    apkUrl = `${PROJECT_REPOSITORY_URL}/releases/download/${encodeURIComponent(latest.tag)}/${encodeURIComponent(asset.name)}`
+    break
   }
 
-  return promise.catch(async(err) => {
-    index++
-    if (index >= address.length) throw err
-    return getVersionInfo(index)
-  })
-}
-
-const getTargetAbi = async() => {
-  const supportedAbis = await getSupportedAbis()
-  for (const abi of abis) {
-    if (supportedAbis.includes(abi)) return abi
+  return {
+    version: latest.version,
+    desc: latest.desc,
+    history: previous.map(({ version, desc }) => ({ version, desc })),
+    apkUrl,
   }
-  return abis[abis.length - 1]
 }
-let downloadJobId = null
-const noop = (total, download) => {}
-let apkSavePath
 
-export const downloadNewVersion = async(version, onDownload = noop) => {
-  const abi = await getTargetAbi()
-  const url = `https://github.com/${author.name}/${name}/releases/download/v${version}/${name}-v${version}-${abi}.apk`
-  let savePath = temporaryDirectoryPath + '/lx-music-mobile.apk'
+let apkSavePath = null
 
-  if (downloadJobId) stopDownload(downloadJobId)
+/** @param {string} url @param {(total: number, current: number) => void} [onDownload] */
+export const downloadNewVersion = async(url, onDownload = () => {}) => {
+  const savePath = `${temporaryDirectoryPath}/${name}.apk`
+  apkSavePath = null
 
-  const { jobId, promise } = downloadFile(url, savePath, {
+  const { promise } = downloadFile(url, savePath, {
     progressInterval: 500,
     connectionTimeout: 20000,
     readTimeout: 30000,
-    begin({ statusCode, contentLength }) {
+    begin({ contentLength }) {
       onDownload(contentLength, 0)
-      // switch (statusCode) {
-      //   case 200:
-      //   case 206:
-      //     break
-      //   default:
-      //     onDownload(null, contentLength, 0)
-      //     break
-      // }
     },
     progress({ contentLength, bytesWritten }) {
       onDownload(contentLength, bytesWritten)
     },
   })
-  downloadJobId = jobId
-  return promise.then(() => {
-    apkSavePath = savePath
-    return updateApp()
-  })
+  const { statusCode, bytesWritten } = await promise
+  if (statusCode !== 200 || bytesWritten <= 0) throw new Error('APK download failed: ' + statusCode)
+  apkSavePath = savePath
+  await updateApp()
 }
 
 export const updateApp = async() => {

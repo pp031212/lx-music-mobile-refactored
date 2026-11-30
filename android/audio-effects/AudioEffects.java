@@ -131,12 +131,12 @@ public final class AudioEffects {
       boolean useOffload = eqSettings == null && captureRequest == null && !pannerEnabled && Math.abs(pitch - 1.0f) < 0.001f;
       if (useOffload == current.offloadEnabled) return;
       current.offloadEnabled = useOffload;
-      TrackSelectionParameters parameters = current.player.getTrackSelectionParameters().buildUpon()
-          .setAudioOffloadPreferences(new AudioOffloadPreferences.Builder()
+      TrackSelectionParameters previous = current.player.getTrackSelectionParameters();
+      TrackSelectionParameters parameters = previous.buildUpon()
+          .setAudioOffloadPreferences(previous.audioOffloadPreferences.buildUpon()
               .setAudioOffloadMode(useOffload
                   ? AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
                   : AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
-              .setIsSpeedChangeSupportRequired(true)
               .build())
           .build();
       current.player.setTrackSelectionParameters(parameters);

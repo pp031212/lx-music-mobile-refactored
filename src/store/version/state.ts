@@ -15,7 +15,7 @@ export interface InitState {
   showModal: boolean
   versionInfo: {
     version: string
-    newVersion: VersionInfo | null
+    newVersion: (VersionInfo & { apkUrl: string | null }) | null
     showModal: boolean
     isUnknown: boolean
     isLatest: boolean

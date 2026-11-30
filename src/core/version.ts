@@ -5,7 +5,8 @@ import versionState, { type InitState } from '@/store/version/state'
 import { getIgnoreVersion, getIgnoreVersionFailTipTime, saveIgnoreVersion, saveIgnoreVersionFailTipTime } from '@/utils/data'
 import { showVersionModal } from '@/navigation'
 import { Navigation } from 'react-native-navigation'
-import { toast } from '@/utils/tools'
+import { openUrl, toast } from '@/utils/tools'
+import { PROJECT_REPOSITORY_URL } from '@/config/repository'
 
 export const showModal = () => {
   if (versionState.showModal) return
@@ -23,33 +24,23 @@ export const checkUpdate = async() => {
   versionActions.setVersionInfo({ status: 'checking' })
   let versionInfo: InitState['versionInfo'] = { ...versionState.versionInfo }
   try {
-    const { version, desc, history } = await getVersionInfo()
-    versionInfo.newVersion = {
-      version,
-      desc,
-      history,
-    }
+    versionInfo.newVersion = await getVersionInfo()
   } catch (err) {
     versionInfo.newVersion = {
       version: '0.0.0',
       desc: '',
       history: [],
+      apkUrl: null,
     }
   }
-  // const versionInfo = {
-  //   version: '1.9.0',
-  //   desc: '- 更新xxx\n- 修复xxx123的萨达修复xxx123的萨达修复xxx123的萨达修复xxx123的萨达修复xxx123的萨达',
-  //   history: [{ version: '1.8.0', desc: '- 更新xxx22\n- 修复xxx22' }, { version: '1.7.0', desc: '- 更新xxx22\n- 修复xxx22' }],
-  // }
   if (versionInfo.newVersion.version == '0.0.0') {
+    versionInfo.isLatest = false
     versionInfo.isUnknown = true
     versionInfo.status = 'error'
   } else {
     versionInfo.status = 'idle'
     versionInfo.isUnknown = false
-    if (compareVer(versionInfo.version, versionInfo.newVersion.version) != -1) {
-      versionInfo.isLatest = true
-    }
+    versionInfo.isLatest = compareVer(versionInfo.version, versionInfo.newVersion.version) !== -1
   }
 
   versionActions.setVersionInfo(versionInfo)
@@ -69,10 +60,16 @@ export const checkUpdate = async() => {
 }
 
 export const downloadUpdate = () => {
+  if (versionState.versionInfo.status === 'downloading') return
+  const apkUrl = versionState.versionInfo.newVersion?.apkUrl
+  if (!apkUrl) {
+    void openUrl(PROJECT_REPOSITORY_URL + '/releases')
+    return
+  }
   versionActions.setVersionInfo({ status: 'downloading' })
   versionActions.setProgress({ total: 0, current: 0 })
 
-  downloadNewVersion(versionState.versionInfo.newVersion!.version, (total: number, current: number) => {
+  downloadNewVersion(apkUrl, (total: number, current: number) => {
     // console.log(total, current)
     versionActions.setProgress({ total, current })
   }).then(() => {
