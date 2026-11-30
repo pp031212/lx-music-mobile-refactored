@@ -1,79 +1,93 @@
 import { useMemo, useState, useEffect, memo } from 'react'
-import { View, ScrollView } from 'react-native'
+import { View, ScrollView, TouchableOpacity } from 'react-native'
 
 import { compareVer, sizeFormate } from '@/utils'
-
-import Button from '@/components/common/Button'
 import { updateApp } from '@/utils/version'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { type VersionInfo } from '@/store/version/state'
 import Text from '@/components/common/Text'
+import { Icon } from '@/components/common/Icon'
+import MarkdownView from '@/components/common/MarkdownView'
 import { useI18n } from '@/lang'
 import { useVersionDownloadProgressUpdated, useVersionInfo, useVersionInfoIgnoreVersionUpdated } from '@/store/version/hook'
-import ModalContent from './ModalContent'
 import { checkUpdate, downloadUpdate, hideModal, setIgnoreVersion } from '@/core/version'
+import { BorderWidths } from '@/theme'
 
-const VersionItem = ({ version, desc }: VersionInfo) => {
+const currentVer = process.versions.app
+
+const VersionItem = memo(({ version, desc }: VersionInfo) => {
+  const theme = useTheme()
   return (
-    <View style={styles.versionItem}>
-      <Text style={styles.label}>v{version}</Text>
-      <Text selectable style={styles.desc}>{desc}</Text>
+    <View style={{ ...styles.historyCard, backgroundColor: theme['c-main-background'], borderColor: theme['c-border-background'] }}>
+      <Text size={13} color={theme['c-primary-font-active']} style={styles.historyVer}>
+        v{version}
+      </Text>
+      <MarkdownView content={desc} fontSize={13} />
     </View>
   )
-}
+})
 
-const Content = memo(({ title, newVersionInfo }: {
-  title: string
-  newVersionInfo: VersionInfo | null
-}) => {
+const Content = memo(({ newVersionInfo }: { newVersionInfo: VersionInfo | null }) => {
   const t = useI18n()
+  const theme = useTheme()
 
   const history = useMemo(() => {
     if (!newVersionInfo?.history) return []
-    let arr = []
-    for (const ver of newVersionInfo?.history) {
+    const arr: VersionInfo[] = []
+    for (const ver of newVersionInfo.history) {
       if (compareVer(currentVer, ver.version) < 0) arr.push(ver)
     }
     return arr
   }, [newVersionInfo])
 
   return (
-    <View style={styles.main}>
-      <Text style={styles.title}>{title}</Text>
-      <ScrollView style={styles.content} keyboardShouldPersistTaps={'always'}>
-        <Text style={styles.label}>{t('version_label_latest_ver')}{newVersionInfo?.version}</Text>
-        <Text style={styles.label}>{t('version_label_current_ver')}{currentVer}</Text>
-        {
-          newVersionInfo?.desc
-            ? (
-                <View>
-                  <Text style={styles.label}>{t('version_label_change_log')}</Text>
-                  <View style={{ paddingLeft: 10, marginTop: 5 }}>
-                    <Text selectable style={styles.desc}>{newVersionInfo.desc}</Text>
-                  </View>
-                </View>
-              )
-            : null
-        }
-        {
-          history.length
-            ? (
-                <View style={styles.history}>
-                  <Text style={styles.label}>{t('version_label_history')}</Text>
-                  <View style={{ paddingLeft: 10, marginTop: 5 }}>
-                    {history.map((item, index) => <VersionItem key={index} version={item.version} desc={item.desc} />)}
-                  </View>
-                </View>
-              )
-            : null
-        }
-      </ScrollView>
-    </View>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.scrollContent}
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View style={styles.versionChips}>
+        <View style={{ ...styles.versionChip, backgroundColor: theme['c-main-background'], borderColor: theme['c-border-background'] }}>
+          <Text size={11} color={theme['c-font-label']}>{t('version_label_current_ver')}</Text>
+          <Text size={13} color={theme['c-font']} style={styles.versionNum}>v{currentVer}</Text>
+        </View>
+        {newVersionInfo?.version ? (
+          <View style={{ ...styles.versionChip, backgroundColor: theme['c-primary-alpha-900'], borderColor: theme['c-primary-alpha-700'] }}>
+            <Text size={11} color={theme['c-primary-font-active']}>{t('version_label_latest_ver')}</Text>
+            <Text size={13} color={theme['c-primary-font-active']} style={styles.versionNum}>v{newVersionInfo.version}</Text>
+          </View>
+        ) : null}
+      </View>
+
+      {newVersionInfo?.desc ? (
+        <View style={styles.section}>
+          <Text size={12} color={theme['c-font-label']} style={styles.sectionLabel}>
+            {t('version_label_change_log')}
+          </Text>
+          <View style={{ ...styles.mdCard, backgroundColor: theme['c-main-background'], borderColor: theme['c-border-background'] }}>
+            <MarkdownView content={newVersionInfo.desc} fontSize={13} />
+          </View>
+        </View>
+      ) : null}
+
+      {history.length ? (
+        <View style={styles.section}>
+          <Text size={12} color={theme['c-font-label']} style={styles.sectionLabel}>
+            {t('version_label_history')}
+          </Text>
+          <View style={styles.historyList}>
+            {history.map((item, index) => (
+              <VersionItem key={`${item.version}_${index}`} version={item.version} desc={item.desc} />
+            ))}
+          </View>
+        </View>
+      ) : null}
+    </ScrollView>
   )
 })
 
-const currentVer = process.versions.app
 const VersionModal = ({ componentId }: { componentId: string }) => {
   const theme = useTheme()
   const t = useI18n()
@@ -86,9 +100,8 @@ const VersionModal = ({ componentId }: { componentId: string }) => {
   const [title, setTitle] = useState('')
   const [tip, setTip] = useState('')
 
-
   useEffect(() => {
-    let ignoreBtnConfig = { ...ignoreBtn }
+    const ignoreBtnConfig = { ...ignoreBtn }
     if (versionInfo.isLatest) {
       setTitle(t('version_title_latest'))
       setTip('')
@@ -136,22 +149,18 @@ const VersionModal = ({ componentId }: { componentId: string }) => {
           setConfirmBtn({ text: t('version_btn_failed'), show: true, disabled: false })
           setCloseBtnText(t('version_btn_close'))
           break
-        // case 'idle':
-        //   break
         default:
           setTitle(t('version_title_new'))
           setTip('')
           ignoreBtnConfig.show = true
           ignoreBtnConfig.disabled = false
           setConfirmBtn({ text: t('version_btn_new'), show: true, disabled: false })
-          // setTip(t('version_btn_new'))
           setCloseBtnText(t('version_btn_close'))
           break
       }
     }
     ignoreBtnConfig.text = t(ignoreVersion == versionInfo.newVersion?.version ? 'version_btn_ignore_cancel' : 'version_btn_ignore')
     setIgnoreBtn(ignoreBtnConfig)
-
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t, versionInfo, ignoreVersion, progress])
 
@@ -159,8 +168,8 @@ const VersionModal = ({ componentId }: { componentId: string }) => {
     hideModal(componentId)
   }
   const handleIgnore = () => {
-    setIgnoreVersion(ignoreVersion != versionInfo.newVersion!.version ? versionInfo.newVersion!.version : null)
-    // handleCancel()
+    if (!versionInfo.newVersion) return
+    setIgnoreVersion(ignoreVersion != versionInfo.newVersion.version ? versionInfo.newVersion.version : null)
   }
 
   const handleConfirm = () => {
@@ -173,91 +182,231 @@ const VersionModal = ({ componentId }: { componentId: string }) => {
     }
   }
 
+  const downloadRatio = versionInfo.status === 'downloading' && progress.total > 0
+    ? Math.min(100, Math.max(0, (progress.current / progress.total) * 100))
+    : null
+
   return (
-    <ModalContent>
-      <Content title={title} newVersionInfo={versionInfo.newVersion} />
-      { tip.length ? <Text style={styles.tip} color={theme['c-primary-font']}>{tip}</Text> : null }
-      <View style={styles.btns}>
-        {
-          ignoreBtn.show
-            ? (
-                <Button disabled={ignoreBtn.disabled} style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleIgnore}>
-                  <Text color={theme['c-button-font']}>{ignoreBtn.text}</Text>
-                </Button>
-              )
-            : null
-        }
-        <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleCancel}>
-          <Text color={theme['c-button-font']}>{closeBtnText}</Text>
-        </Button>
-        {
-          confirmBtn.show
-            ? (
-                <Button disabled={confirmBtn.disabled} style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleConfirm}>
-                  <Text color={theme['c-button-font']}>{confirmBtn.text}</Text>
-                </Button>
-              )
-            : null
-        }
+    <View style={styles.backdrop}>
+      <TouchableOpacity style={styles.backdropDismiss} activeOpacity={1} onPress={handleCancel} />
+      <View style={{ ...styles.sheet, backgroundColor: theme['c-content-background'] }}>
+        <View style={styles.handleWrap}>
+          <View style={{ ...styles.handle, backgroundColor: theme['c-border-background'] }} />
+        </View>
+
+        <View style={{ ...styles.header, borderBottomColor: theme['c-border-background'] }}>
+          <Text size={16} color={theme['c-font']} style={styles.title} numberOfLines={1}>
+            {title}
+          </Text>
+          <TouchableOpacity activeOpacity={0.65} onPress={handleCancel} style={styles.closeBtn}>
+            <Icon name="close" size={16} color={theme['c-font-label']} />
+          </TouchableOpacity>
+        </View>
+
+        <Content newVersionInfo={versionInfo.newVersion} />
+
+        {tip.length ? (
+          <View style={{ ...styles.tipBox, backgroundColor: theme['c-primary-alpha-900'] }}>
+            <Text size={12} color={theme['c-primary-font-active']}>{tip}</Text>
+            {downloadRatio != null ? (
+              <View style={{ ...styles.progressTrack, backgroundColor: theme['c-content-background'] }}>
+                <View style={{ ...styles.progressFill, width: `${downloadRatio}%`, backgroundColor: theme['c-primary'] }} />
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        <View style={styles.footer}>
+          {ignoreBtn.show ? (
+            <TouchableOpacity
+              activeOpacity={0.72}
+              disabled={ignoreBtn.disabled}
+              onPress={handleIgnore}
+              style={{
+                ...styles.btn,
+                backgroundColor: theme['c-main-background'],
+                borderColor: theme['c-border-background'],
+                borderWidth: BorderWidths.normal,
+                opacity: ignoreBtn.disabled ? 0.45 : 1,
+              }}
+            >
+              <Text size={14} color={theme['c-font-label']}>{ignoreBtn.text}</Text>
+            </TouchableOpacity>
+          ) : null}
+
+          <TouchableOpacity
+            activeOpacity={0.72}
+            onPress={handleCancel}
+            style={{
+              ...styles.btn,
+              backgroundColor: confirmBtn.show ? theme['c-main-background'] : theme['c-primary'],
+              borderColor: theme['c-border-background'],
+              borderWidth: confirmBtn.show ? BorderWidths.normal : 0,
+            }}
+          >
+            <Text
+              size={14}
+              color={confirmBtn.show ? theme['c-font'] : '#ffffff'}
+              style={confirmBtn.show ? undefined : styles.primaryBtnText}
+            >
+              {closeBtnText}
+            </Text>
+          </TouchableOpacity>
+
+          {confirmBtn.show ? (
+            <TouchableOpacity
+              activeOpacity={0.78}
+              disabled={confirmBtn.disabled}
+              onPress={handleConfirm}
+              style={{
+                ...styles.btn,
+                backgroundColor: theme['c-primary'],
+                opacity: confirmBtn.disabled ? 0.45 : 1,
+              }}
+            >
+              <Text size={14} color="#ffffff" style={styles.primaryBtnText}>
+                {confirmBtn.text}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </View>
-    </ModalContent>
+    </View>
   )
 }
 
 const styles = createStyle({
-  main: {
-    // flexGrow: 0,
-    flexShrink: 1,
-    marginTop: 15,
-    marginLeft: 15,
-    marginRight: 15,
-    marginBottom: 20,
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.38)',
+    justifyContent: 'flex-end',
   },
-  content: {
-    flexGrow: 0,
+  backdropDismiss: {
+    flex: 1,
+  },
+  sheet: {
+    maxHeight: '84%',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    overflow: 'hidden',
+  },
+  handleWrap: {
+    alignItems: 'center',
+    paddingTop: 10,
+    paddingBottom: 6,
+  },
+  handle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingBottom: 12,
+    borderBottomWidth: BorderWidths.normal,
   },
   title: {
-    fontSize: 18,
-    textAlign: 'center',
-    marginBottom: 15,
+    flex: 1,
+    fontWeight: '700',
+    paddingRight: 8,
   },
-  history: {
-    marginTop: 15,
-  },
-  versionItem: {
-    marginBottom: 10,
-  },
-  label: {
-    fontSize: 14,
-    marginBottom: 2,
-  },
-  desc: {
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  tip: {
-    paddingLeft: 15,
-    paddingRight: 15,
-    paddingBottom: 10,
-  },
-  btns: {
-    flexDirection: 'row',
+  closeBtn: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
     justifyContent: 'center',
-    paddingBottom: 15,
-    paddingLeft: 15,
-    // paddingRight: 15,
+  },
+  scroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 14,
+    gap: 14,
+  },
+  versionChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  versionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 14,
+    borderWidth: BorderWidths.normal,
+  },
+  versionNum: {
+    fontWeight: '600',
+  },
+  section: {
+    gap: 6,
+  },
+  sectionLabel: {
+    paddingLeft: 4,
+    fontWeight: '500',
+  },
+  mdCard: {
+    borderRadius: 12,
+    borderWidth: BorderWidths.normal,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  historyList: {
+    gap: 10,
+  },
+  historyCard: {
+    borderRadius: 12,
+    borderWidth: BorderWidths.normal,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 6,
+  },
+  historyVer: {
+    fontWeight: '700',
+  },
+  tipBox: {
+    marginHorizontal: 18,
+    marginBottom: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    gap: 6,
+  },
+  progressTrack: {
+    height: 4,
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 2,
+  },
+  footer: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 18,
+    paddingTop: 4,
+    paddingBottom: 20,
   },
   btn: {
     flex: 1,
-    paddingTop: 10,
-    paddingBottom: 10,
-    paddingLeft: 10,
-    paddingRight: 10,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
-    borderRadius: 4,
-    marginRight: 15,
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  primaryBtnText: {
+    fontWeight: '600',
   },
 })
 
 export default VersionModal
-
